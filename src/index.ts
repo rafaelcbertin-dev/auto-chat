@@ -4,11 +4,12 @@ import { appPage, loginPage, messagePage, privacyPage, dataDeletionPage } from '
 import { MetaSender } from './channels/meta';
 import { D1Store } from './db';
 import { Engine } from './engine';
+import { captureApi, captureComment, type CaptureConfig } from './crm-capture';
 import { getAccounts, mergeAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
 import { buildLoginUrl, checkState, completeConnection, makeState } from './oauth';
 import { parseWebhook, timingSafeEqual, verifySignature } from './webhook';
 
-export interface Env {
+export interface Env extends CaptureConfig {
   DB: D1Database;
   GRAPH_API_VERSION?: string;
   /** ID do app na Meta (público) */
@@ -103,6 +104,9 @@ async function handleWebhook(req: Request, env: Env, ctx: ExecutionContext): Pro
     ctx.waitUntil(
       (async () => {
         for (const ev of events) {
+          // Captura independente do envio: erro não bloqueia nem repete a resposta da Meta.
+          try { await captureComment(env.DB, store, env, ev); }
+          catch { console.error('crm_capture_failed'); }
           try {
             // Cada evento responde pela conta que o recebeu
             const engine = new Engine(store, await sender(env, store, ev.channel === 'instagram' ? ev.accountId : null));
@@ -151,6 +155,7 @@ export default {
 
     if (p === '/webhook') return handleWebhook(req, env, ctx);
     if (p === '/health') return new Response('ok');
+    if (p === '/api/crm-capture') return captureApi(req, env.DB, env);
     if (p === '/privacidade') return html(privacyPage(url.origin));
     if (p === '/exclusao-de-dados') return html(dataDeletionPage());
 
