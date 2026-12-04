@@ -24,7 +24,8 @@ export function mergeAccounts(current: InstagramConnection[], added: InstagramCo
   const out = [...current];
   for (const a of added) {
     const i = out.findIndex((x) => x.accountId === a.accountId);
-    if (i >= 0) out[i] = a;
+    // Reconectar pelo painel do administrador não tira a marca de empresa que a conta já tem
+    if (i >= 0) out[i] = { ...a, empresa: out[i].empresa ?? a.empresa };
     else out.push(a);
   }
   return out;
@@ -34,6 +35,23 @@ export async function saveAccounts(store: SettingsStore, list: InstagramConnecti
   if (list.length) await store.setSetting(ACCOUNTS_KEY, list);
   else await store.deleteSetting(ACCOUNTS_KEY);
   await store.deleteSetting(LEGACY_KEY);
+}
+
+/**
+ * Junta contas conectadas por uma empresa (cliente): marca cada uma com a empresa e nunca toma uma conta que já é de outro dono
+ * (conta sem marca é da Terravo; conta de outra empresa continua dela). Devolve também as ignoradas.
+ */
+export function mergeEmpresaAccounts(current: InstagramConnection[], added: InstagramConnection[], empresa: string) {
+  const out = [...current];
+  const skipped: string[] = [];
+  for (const a of added) {
+    const i = out.findIndex((x) => x.accountId === a.accountId);
+    if (i >= 0 && out[i].empresa !== empresa) { skipped.push(a.accountId); continue; }
+    const tagged = { ...a, empresa };
+    if (i >= 0) out[i] = tagged;
+    else out.push(tagged);
+  }
+  return { list: out, skipped };
 }
 
 /** Conta pelo ID; sem ID, a primeira. Um ID que não está conectado não cai em outra conta. */
@@ -47,4 +65,5 @@ export const publicAccount = (a: InstagramConnection) => ({
   username: a.username,
   connectedAt: a.connectedAt,
   subscribeWarning: a.subscribeWarning ?? null,
+  empresa: a.empresa ?? null,
 });

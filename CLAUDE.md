@@ -42,6 +42,10 @@ Os logs do Worker estão ligados (`[observability]`): cada webhook recebido apar
 2. **WhatsApp:** o código está pronto (`src/channels/meta.ts`). Para o número da própria empresa não precisa de análise. Falta um número livre, o produto WhatsApp no mesmo app e os segredos `WA_*`, além de webhook com o campo `messages`.
 3. **Análise do app** só com `instagram_basic`, `instagram_manage_messages` e `instagram_manage_comments`. Antes, tirar as permissões extras (anúncios, insights, eventos, publicação, Human Agent) do pedido. Precisa de textos de uso e de um vídeo curto. Existe um rascunho de pedido parado na Meta com 8 permissões: não enviar como está.
 
+## Conexão do Instagram pelo cliente (04/12/2026)
+
+O painel da Terravo (projeto-churrasco, aba Conexões) deixa o administrador de cada empresa conectar o próprio Instagram, sem a senha deste painel: `POST /api/instagram/connect` (só com `AUTOCHAT_API_KEY`) devolve o link de login com um `state` assinado (`emp.…`) que leva a empresa e o retorno. O retorno `/?code&state=emp.…` é tratado antes do login do painel; a conta fica gravada com `empresa` e nunca toma conta sem marca (a da Terravo) nem de outra empresa. O retorno só vai para as origens de `RETURN_ORIGINS` (padrão: painel da Revenda). O isolamento por empresa (automações e contatos só da conta dela) é feito pelo painel da Terravo, que fala com esta API.
+
 ## Arquitetura (resumo)
 
 | Arquivo | Função |
