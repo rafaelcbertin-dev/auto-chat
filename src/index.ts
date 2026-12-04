@@ -5,8 +5,8 @@ import { MetaSender } from './channels/meta';
 import { D1Store } from './db';
 import { Engine } from './engine';
 import { captureApi, captureComment, type CaptureConfig } from './crm-capture';
-import { getAccounts, mergeAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
-import { buildLoginUrl, checkState, completeConnection, makeState } from './oauth';
+import { getAccounts, mergeAccounts, mergeEmpresaAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
+import { buildLoginUrl, checkEmpresaState, checkState, completeConnection, EMPRESA_RE, makeEmpresaState, makeState, returnAllowed } from './oauth';
 import { parseWebhook, timingSafeEqual, verifySignature } from './webhook';
 
 export interface Env extends CaptureConfig {
@@ -28,7 +28,12 @@ export interface Env extends CaptureConfig {
   WA_PHONE_NUMBER_ID?: string;
   /** "true" só em desenvolvimento local, para testar webhooks sem assinatura */
   ALLOW_UNSIGNED_WEBHOOKS?: string;
+  /** Origens (separadas por vírgula) para onde o cliente volta depois de conectar o Instagram pelo painel da Terravo */
+  RETURN_ORIGINS?: string;
 }
+
+const RETURN_ORIGINS_PADRAO = 'https://terravo-appmax-producao.rafaelcbertin.workers.dev,https://revenda.terravoorigem.com.br,https://app.terravoorigem.com.br';
+const returnOrigins = (env: Env) => env.RETURN_ORIGINS || RETURN_ORIGINS_PADRAO;
 
 
 const html = (body: string, status = 200) =>
@@ -148,6 +153,27 @@ async function handleOAuthCallback(url: URL, env: Env): Promise<Response> {
   return new Response(null, { status: 303, headers: { Location: '/#painel' } });
 }
 
+/** Retorno do login da Meta quando quem conectou foi o cliente de uma empresa (state assinado por /api/instagram/connect). Sem cookie do painel. */
+async function handleEmpresaCallback(url: URL, env: Env): Promise<Response> {
+  const st = env.AUTOCHAT_API_KEY ? await checkEmpresaState(env.AUTOCHAT_API_KEY, url.searchParams.get('state')) : null;
+  if (!st || !returnAllowed(st.retorno, returnOrigins(env))) {
+    return html(messagePage('Não foi possível conectar', 'O link de conexão expirou. Volte ao painel da empresa e clique em "Conectar Instagram" de novo.', true), 400);
+  }
+  const volta = (r: string) => { const u = new URL(st.retorno); u.searchParams.set('instagram', r); return new Response(null, { status: 303, headers: { Location: u.toString() } }); };
+  if (url.searchParams.get('error') || !url.searchParams.get('code')) return volta('cancelado');
+  if (!env.META_APP_ID || !env.META_APP_SECRET) return volta('erro');
+  try {
+    const added = await completeConnection({ code: url.searchParams.get('code')!, appId: env.META_APP_ID, appSecret: env.META_APP_SECRET, redirectUri: `${url.origin}/`, version: version(env) });
+    const store = new D1Store(env.DB);
+    const { list, skipped } = mergeEmpresaAccounts(await getAccounts(store), added, st.empresa);
+    if (skipped.length === added.length) return volta('conflito');
+    await saveAccounts(store, list);
+  } catch {
+    return volta('erro');
+  }
+  return volta('ok');
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
@@ -164,6 +190,9 @@ export default {
       return html(loginPage(!env.ADMIN_PASSWORD, url.searchParams.has('erro')));
     }
     if (p === '/logout') return logoutResponse();
+
+    // Retorno do login do cliente (empresa): o state assinado é a autorização, não há cookie do painel
+    if (p === '/' && url.searchParams.get('state')?.startsWith('emp.')) return handleEmpresaCallback(url, env);
 
     // O painel da Revenda usa só a API, com a chave AUTOCHAT_API_KEY
     const viaApiKey = p.startsWith('/api/') && hasApiKey(req, env.AUTOCHAT_API_KEY);
@@ -198,6 +227,15 @@ export default {
         hasAppSecret: !!(env.META_APP_SECRET || env.IG_APP_SECRET),
         whatsapp: !!(env.WA_ACCESS_TOKEN && env.WA_PHONE_NUMBER_ID),
       });
+    }
+    // Painel da Terravo pede o link de login para uma empresa conectar o próprio Instagram (sem a senha do AutoChat)
+    if (p === '/api/instagram/connect' && req.method === 'POST') {
+      if (!viaApiKey || !env.AUTOCHAT_API_KEY) return Response.json({ error: 'Só pela chave da API' }, { status: 403 });
+      if (!env.META_APP_ID || !env.META_LOGIN_CONFIG_ID) return Response.json({ error: 'Configuração incompleta' }, { status: 400 });
+      const b = (await req.json().catch(() => ({}))) as { empresa?: string; retorno?: string };
+      if (!EMPRESA_RE.test(String(b.empresa ?? '')) || !returnAllowed(String(b.retorno ?? ''), returnOrigins(env))) return Response.json({ error: 'Empresa ou retorno inválido' }, { status: 400 });
+      const state = await makeEmpresaState(env.AUTOCHAT_API_KEY, b.empresa!, b.retorno!);
+      return Response.json({ url: buildLoginUrl(env.META_APP_ID, env.META_LOGIN_CONFIG_ID, `${url.origin}/`, state) });
     }
     if (p === '/api/instagram' && req.method === 'DELETE') {
       // ?account=<id> desconecta só essa conta; sem o parâmetro, só vale com uma conta conectada

@@ -16,6 +16,8 @@ export interface InstagramConnection {
   connectedAt: number;
   /** Erro ao inscrever a conta nos webhooks (a conexão funciona, mas avisos podem não chegar) */
   subscribeWarning?: string | null;
+  /** Empresa do painel da Terravo dona desta conta (conexão feita pelo próprio cliente). Sem valor = conta da Terravo. */
+  empresa?: string | null;
 }
 
 export function buildLoginUrl(appId: string, configId: string, redirectUri: string, state: string): string {
@@ -105,4 +107,42 @@ export async function completeConnection(opts: {
     out.push({ token, accountId: String(account.id), username: account.username ?? null, connectedAt: Date.now(), subscribeWarning });
   }
   return out;
+}
+
+/*
+ * Conexão feita pelo cliente (empresa do painel da Terravo), sem a senha do AutoChat.
+ * O painel da Terravo (autenticado pela chave da API) pede o link; o state leva a empresa e o endereço de retorno,
+ * assinados, para o retorno do login saber de quem é a conta. Vale 10 minutos.
+ */
+export const EMPRESA_RE = /^[a-z][a-z0-9]{1,19}$/;
+const b64 = (s: string) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = (s: string) => atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+
+export async function makeEmpresaState(secret: string, empresa: string, retorno: string, now = Date.now()): Promise<string> {
+  const payload = b64(JSON.stringify({ e: empresa, r: retorno, t: now }));
+  return `emp.${payload}.${await hmacHex(secret, `oauth-empresa:${payload}`)}`;
+}
+
+export async function checkEmpresaState(secret: string, state: string | null, now = Date.now()): Promise<{ empresa: string; retorno: string } | null> {
+  const parts = (state ?? '').split('.');
+  if (parts.length !== 3 || parts[0] !== 'emp') return null;
+  if (!timingSafeEqual(parts[2], await hmacHex(secret, `oauth-empresa:${parts[1]}`))) return null;
+  try {
+    const d = JSON.parse(unb64(parts[1])) as { e?: string; r?: string; t?: number };
+    if (!d.e || !EMPRESA_RE.test(d.e) || typeof d.r !== 'string' || !Number.isFinite(d.t)) return null;
+    if (now - (d.t as number) > STATE_TTL_MS || (d.t as number) > now + 60_000) return null;
+    return { empresa: d.e, retorno: d.r };
+  } catch {
+    return null;
+  }
+}
+
+/** Endereço de retorno permitido: https e uma das origens autorizadas (RETURN_ORIGINS, separadas por vírgula). */
+export function returnAllowed(retorno: string, origins: string): boolean {
+  try {
+    const u = new URL(retorno);
+    return u.protocol === 'https:' && !u.username && !u.password && origins.split(',').map((x) => x.trim()).filter(Boolean).includes(u.origin);
+  } catch {
+    return false;
+  }
 }
