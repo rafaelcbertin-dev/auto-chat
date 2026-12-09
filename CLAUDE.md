@@ -7,7 +7,7 @@ Ferramenta própria de automação de Instagram e WhatsApp, parecida com o ManyC
 - **Painel em produção:** https://autochat.rafaelcbertin.workers.dev (senha no segredo `ADMIN_PASSWORD`)
 - **Código:** este repositório (`rafaelcbertin-dev/auto-chat`), branch `main`
 - **Hospedagem:** Cloudflare Workers, Worker `autochat`, e banco D1 `autochat` (o ID está no `wrangler.toml`)
-- **App da Meta:** "Autochat", ID `1084098101307628`, com o caso de uso "Gerenciar mensagens e conteúdo no Instagram" e o **login unificado** (config `29640439518978612`). Status: **Publicado**.
+- **App da Meta:** desde 09/12/2026 o AutoChat usa o app **Terravo Origem**, ID `1696390715455151` (o mesmo do Jarvis, para um App Review só), com o caso de uso "Gerenciar mensagens e conteúdo no Instagram" e o **login unificado** (config `4673422702980010`: token de usuário do sistema, sem expirar; ativos: Instagram e conta de anúncios; permissões `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`, `instagram_content_publish`, `ads_management`, `ads_read`). O app antigo "Autochat" (`1084098101307628`, config `29640439518978612`) sai de uso depois que as contas forem reconectadas; até lá a chave dele fica em `IG_APP_SECRET`.
 - **Conta conectada:** @terravoorigem (ID da conta profissional `17841477127210729`), ligada pelo botão "Conectar Instagram" do painel. O token fica no D1, na tabela `settings`, chave `instagram_connection`. Ele não expira.
 
 ## Segredos na Cloudflare (nunca no código nem no chat)

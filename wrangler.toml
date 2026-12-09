@@ -8,9 +8,9 @@ crons = ["0 3 * * *"]
 
 [vars]
 GRAPH_API_VERSION = "v26.0"
-# IDs públicos do app na Meta (login unificado do Instagram)
-META_APP_ID = "1084098101307628"
-META_LOGIN_CONFIG_ID = "29640439518978612"
+# IDs públicos do app Terravo Origem na Meta (login unificado do Instagram, token de usuário do sistema)
+META_APP_ID = "1696390715455151"
+META_LOGIN_CONFIG_ID = "4673422702980010"
 
 [[d1_databases]]
 binding = "DB"
