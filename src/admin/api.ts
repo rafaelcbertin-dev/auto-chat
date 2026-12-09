@@ -1,4 +1,5 @@
 import type { D1Store } from '../db';
+import { ADMIN_SCOPE, inScope, type Scope } from '../scope';
 import type { Automation, Channel, Flow, FlowNode, Sender } from '../types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -96,28 +97,35 @@ export async function handleApi(
   url: URL,
   store: D1Store,
   senderFor: (accountId?: string | null) => Promise<Sender>,
+  /** Quem pede e o que pode ver (sem isso, só o administrador do painel chama) */
+  scope: Scope = ADMIN_SCOPE,
 ): Promise<Response> {
   const path = url.pathname.replace(/^\/api/, '');
   const m = req.method;
+  // Automação ou contato de outra empresa responde "não encontrado", como se não existisse
+  const mine = <T extends { accountId?: string | null }>(x: T | null): x is T => !!x && inScope(scope, x.accountId);
+  const checkAccount = (a: Omit<Automation, 'id'>) => {
+    if (!inScope(scope, a.accountId)) throw new ValidationError('Escolha uma conta do Instagram da sua empresa');
+  };
   try {
-    if (path === '/stats' && m === 'GET') return json(await store.stats());
-    if (path === '/tags' && m === 'GET') return json(await store.allTags());
+    if (path === '/stats' && m === 'GET') return json(await store.stats(scope));
+    if (path === '/tags' && m === 'GET') return json(await store.allTags(scope));
 
-    if (path === '/automations' && m === 'GET') return json(await store.allAutomations());
+    if (path === '/automations' && m === 'GET') return json(await store.allAutomations(scope));
     if (path === '/automations' && m === 'POST') {
       const a = validateAutomation(await req.json());
+      checkAccount(a);
       return json({ id: await store.saveAutomation(a) }, 201);
     }
     let mm = path.match(/^\/automations\/(\d+)$/);
     if (mm) {
       const id = Number(mm[1]);
-      if (m === 'GET') {
-        const a = await store.getAutomation(id);
-        return a ? json(a) : json({ error: 'Não encontrada' }, 404);
-      }
+      const current = await store.getAutomation(id);
+      if (!mine(current)) return json({ error: 'Não encontrada' }, 404);
+      if (m === 'GET') return json(current);
       if (m === 'PUT') {
-        if (!(await store.getAutomation(id))) return json({ error: 'Não encontrada' }, 404);
         const a = validateAutomation(await req.json());
+        checkAccount(a);
         await store.saveAutomation({ ...a, id });
         return json({ id });
       }
@@ -136,6 +144,7 @@ export async function handleApi(
           channel: p.get('channel') || undefined,
           account: p.get('account') || undefined,
           offset: Number(p.get('offset') || 0),
+          scope,
         }),
       );
     }
@@ -143,7 +152,7 @@ export async function handleApi(
     if (mm) {
       const id = Number(mm[1]);
       const contact = await store.getContact(id);
-      if (!contact) return json({ error: 'Contato não encontrado' }, 404);
+      if (!mine(contact)) return json({ error: 'Contato não encontrado' }, 404);
       if (!mm[2] && m === 'GET') return json(contact);
       if (!mm[2] && m === 'DELETE') {
         await store.deleteContact(id);

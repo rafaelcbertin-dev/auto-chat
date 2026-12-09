@@ -46,6 +46,18 @@ Os logs do Worker estão ligados (`[observability]`): cada webhook recebido apar
 
 O painel da Terravo (projeto-churrasco, aba Conexões) deixa o administrador de cada empresa conectar o próprio Instagram, sem a senha deste painel: `POST /api/instagram/connect` (só com `AUTOCHAT_API_KEY`) devolve o link de login com um `state` assinado (`emp.…`) que leva a empresa e o retorno. O retorno `/?code&state=emp.…` é tratado antes do login do painel; a conta fica gravada com `empresa` e nunca toma conta sem marca (a da Terravo) nem de outra empresa. O retorno só vai para as origens de `RETURN_ORIGINS` (padrão: painel da Revenda). O isolamento por empresa (automações e contatos só da conta dela) é feito pelo painel da Terravo, que fala com esta API.
 
+## Isolamento por empresa (09/12/2026)
+
+Cada empresa cliente vê e mexe só no que é da própria conta do Instagram. Quem chama pela chave `AUTOCHAT_API_KEY` informa a empresa no cabeçalho `X-Empresa` (sem ele, ou com `terravo`, vale a Terravo: só contas sem marca e o que não tem conta). O login com senha do painel é o administrador e vê tudo. Regras, em `src/scope.ts`:
+
+- Automação e contato de outra empresa respondem 404 (ler, mudar, mandar mensagem, tags, apagar). Lista, tags e números (`/api/stats`) saem filtrados.
+- Empresa só cria/muda automação **com conta** e só em conta dela. Automação "para todas as contas" (sem conta) é da Terravo e **nunca dispara em conta de empresa** (`forAccount` com o conjunto `marked`).
+- Contato é por pessoa **e por conta** (migração `0005`): a mesma pessoa falando com duas contas vira dois contatos, com tags, conversa e sessão separadas. A migração recria a tabela `contacts` e devolve as tabelas filhas (apagar a tabela antiga apaga em cascata).
+- `GET/DELETE /api/instagram` só mostram e desconectam as contas visíveis ao escopo.
+- Testes de isolamento: `test/escopo-*.test.ts` (usam o SQLite do Node, `test/helpers/d1.ts`, com as migrações reais).
+
+**Ordem de publicação:** primeiro o projeto-churrasco passa a mandar `X-Empresa` (PR da Revenda); depois publicar este Worker. Sem o cabeçalho, a Revenda de uma empresa enxergaria só o escopo da Terravo. Aplicar a migração `0005` (`npm run db:migrate`) **antes** do deploy do código novo.
+
 ## Arquitetura (resumo)
 
 | Arquivo | Função |
@@ -56,6 +68,7 @@ O painel da Terravo (projeto-churrasco, aba Conexões) deixa o administrador de 
 | `src/engine.ts` | Motor: gatilhos (comentário / palavra-chave), fluxo (mensagem, pergunta, tag), sessões, botões de link e de próximo passo |
 | `src/webhook.ts` | Converte os webhooks da Meta (Instagram e WhatsApp) e valida `X-Hub-Signature-256` |
 | `src/db.ts` | D1: contatos, tags, automações, sessões, mensagens, configurações |
+| `src/scope.ts` | Escopo por empresa (X-Empresa): o que cada pedido pode ver |
 | `src/admin/*` | API, login (cookie HMAC) e o painel (HTML e JS puros) |
 
 Graph API `v26.0` (variável `GRAPH_API_VERSION`). Apps novos da Meta **não** têm mais o "Instagram API with Instagram Login" (`graph.instagram.com`), só o login unificado.

@@ -1,3 +1,4 @@
+import { ADMIN_SCOPE, scopeSql, type Scope } from './scope';
 import type { Automation, Channel, Contact, SessionState, Store, TriggerType } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -58,31 +59,29 @@ export class D1Store implements Store {
   }
 
   async upsertContact(channel: Channel, externalId: string, info: { username?: string; name?: string; phone?: string; accountId?: string }) {
-    const existing = await this.db.prepare('SELECT * FROM contacts WHERE channel = ? AND external_id = ?').bind(channel, externalId).first<any>();
+    // Um contato por pessoa e por conta: a mesma pessoa em duas contas do Instagram são dois contatos
+    const find = () =>
+      this.db
+        .prepare("SELECT * FROM contacts WHERE channel = ? AND external_id = ? AND COALESCE(account_id, '') = ?")
+        .bind(channel, externalId, info.accountId ?? '')
+        .first<any>();
+    const existing = await find();
     if (existing) {
       const username = info.username ?? existing.username;
       const name = existing.name ?? info.name ?? null;
       const phone = existing.phone ?? info.phone ?? null;
-      const accountId = info.accountId ?? existing.account_id ?? null;
-      if (username !== existing.username || name !== existing.name || phone !== existing.phone || accountId !== (existing.account_id ?? null)) {
-        await this.db
-          .prepare('UPDATE contacts SET username = ?, name = ?, phone = ?, account_id = ? WHERE id = ?')
-          .bind(username, name, phone, accountId, existing.id)
-          .run();
+      if (username !== existing.username || name !== existing.name || phone !== existing.phone) {
+        await this.db.prepare('UPDATE contacts SET username = ?, name = ?, phone = ? WHERE id = ?').bind(username, name, phone, existing.id).run();
       }
-      return { ...rowToContact({ ...existing, username, name, phone, account_id: accountId }, await this.tags(existing.id)), isNew: false };
+      return { ...rowToContact({ ...existing, username, name, phone }, await this.tags(existing.id)), isNew: false };
     }
-    const row = await this.db
-      .prepare(
-        `INSERT INTO contacts (channel, external_id, username, name, phone, account_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(channel, external_id) DO UPDATE SET username = COALESCE(excluded.username, contacts.username),
-           account_id = COALESCE(excluded.account_id, contacts.account_id)
-         RETURNING *`,
-      )
+    const ins = await this.db
+      .prepare('INSERT OR IGNORE INTO contacts (channel, external_id, username, name, phone, account_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(channel, externalId, info.username ?? null, info.name ?? null, info.phone ?? null, info.accountId ?? null, now())
-      .first<any>();
-    return { ...rowToContact(row, []), isNew: true };
+      .run();
+    const row = (await find())!;
+    // Se outro evento criou o contato no mesmo instante (changes = 0), este não é novo
+    return { ...rowToContact(row, ins.meta.changes ? [] : await this.tags(row.id)), isNew: !!ins.meta.changes };
   }
 
   private async tags(contactId: number): Promise<string[]> {
@@ -175,8 +174,9 @@ export class D1Store implements Store {
 
   // ---------- consultas do painel ----------
 
-  async allAutomations() {
-    const r = await this.db.prepare('SELECT * FROM automations ORDER BY id DESC').all();
+  async allAutomations(scope: Scope = ADMIN_SCOPE) {
+    const f = scopeSql(scope, 'account_id');
+    const r = await this.db.prepare(`SELECT * FROM automations WHERE ${f.sql} ORDER BY id DESC`).bind(...f.args).all();
     const counts = await this.db.prepare('SELECT automation_id, COUNT(*) AS n FROM runs GROUP BY automation_id').all<{ automation_id: number; n: number }>();
     const m = new Map(counts.results.map((c) => [c.automation_id, c.n]));
     return r.results.map((row) => ({ ...rowToAutomation(row), runs: m.get((row as any).id) ?? 0 }));
@@ -225,9 +225,10 @@ export class D1Store implements Store {
     ]);
   }
 
-  async listContacts(opts: { q?: string; tag?: string; channel?: string; account?: string; limit?: number; offset?: number }) {
-    const where: string[] = [];
-    const args: unknown[] = [];
+  async listContacts(opts: { q?: string; tag?: string; channel?: string; account?: string; limit?: number; offset?: number; scope?: Scope }) {
+    const f = scopeSql(opts.scope ?? ADMIN_SCOPE, 'c.account_id');
+    const where: string[] = [f.sql];
+    const args: unknown[] = [...f.args];
     if (opts.q) {
       where.push('(c.username LIKE ? OR c.name LIKE ? OR c.email LIKE ? OR c.phone LIKE ?)');
       const like = `%${opts.q}%`;
@@ -284,18 +285,27 @@ export class D1Store implements Store {
     ]);
   }
 
-  async allTags() {
-    const r = await this.db.prepare('SELECT tag, COUNT(*) AS n FROM contact_tags GROUP BY tag ORDER BY tag').all<{ tag: string; n: number }>();
+  async allTags(scope: Scope = ADMIN_SCOPE) {
+    const f = scopeSql(scope, 'c.account_id');
+    const r = await this.db
+      .prepare(`SELECT t.tag AS tag, COUNT(*) AS n FROM contact_tags t JOIN contacts c ON c.id = t.contact_id WHERE ${f.sql} GROUP BY t.tag ORDER BY t.tag`)
+      .bind(...f.args)
+      .all<{ tag: string; n: number }>();
     return r.results;
   }
 
-  async stats() {
+  async stats(scope: Scope = ADMIN_SCOPE) {
     const day = now() - 24 * 60 * 60 * 1000;
+    const f = scopeSql(scope, 'c.account_id');
+    const msgs = (dir: string) =>
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE ${f.sql} AND m.direction = '${dir}' AND m.created_at > ?`)
+        .bind(...f.args, day);
     const [contacts, msgsIn, msgsOut, errors] = await this.db.batch<{ n: number }>([
-      this.db.prepare('SELECT COUNT(*) AS n FROM contacts'),
-      this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE direction = 'in' AND created_at > ?").bind(day),
-      this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE direction = 'out' AND created_at > ?").bind(day),
-      this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE direction = 'error' AND created_at > ?").bind(day),
+      this.db.prepare(`SELECT COUNT(*) AS n FROM contacts c WHERE ${f.sql}`).bind(...f.args),
+      msgs('in'),
+      msgs('out'),
+      msgs('error'),
     ]);
     return {
       contacts: contacts.results[0]?.n ?? 0,
