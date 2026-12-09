@@ -245,6 +245,28 @@ describe('várias contas do Instagram', () => {
     expect(sender.sent.map((s) => s.msg.text)).toEqual(['Ampliar Meet', 'Terravo Meet', 'Olá das duas']);
   });
 
+  it('automação "para todas as contas" não dispara na conta de uma empresa (marcada)', async () => {
+    const store = new MemStore();
+    const sender = new FakeSender();
+    store.automations.push(
+      auto({ id: 1, trigger: 'comment', keywords: ['oi'], accountId: null, flow: msg('a', 'Olá da Terravo') }),
+      auto({ id: 2, trigger: 'comment', keywords: ['oi'], accountId: '299', flow: msg('b', 'Olá da Ampliar') }),
+    );
+    const engine = new Engine(store, sender, () => {}, new Set(['299']));
+    await engine.handle(comment('g1', 'oi', '299'));
+    await engine.handle(comment('g2', 'oi', '178'));
+    expect(sender.sent.map((s) => s.msg.text)).toEqual(['Olá da Ampliar', 'Olá da Terravo']);
+  });
+
+  it('empresa sem automação própria não recebe resposta da automação global (Direct)', async () => {
+    const store = new MemStore();
+    const sender = new FakeSender();
+    store.automations.push(auto({ id: 1, keywords: ['preço'], accountId: null, flow: msg('a', 'Preço Terravo') }));
+    const engine = new Engine(store, sender, () => {}, new Set(['299']));
+    await engine.handle({ ...ig('preço'), accountId: '299' });
+    expect(sender.sent).toHaveLength(0);
+  });
+
   it('palavra no Direct também respeita a conta, e o contato guarda a última conta', async () => {
     const store = new MemStore();
     const sender = new FakeSender();

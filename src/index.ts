@@ -6,6 +6,7 @@ import { D1Store } from './db';
 import { Engine } from './engine';
 import { captureApi, captureComment, type CaptureConfig } from './crm-capture';
 import { getAccounts, mergeAccounts, mergeEmpresaAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
+import { ADMIN_SCOPE, ScopeError, scopeForEmpresa, visibleAccounts, type Scope } from './scope';
 import { buildLoginUrl, checkEmpresaState, checkState, completeConnection, EMPRESA_RE, makeEmpresaState, makeState, returnAllowed } from './oauth';
 import { parseWebhook, timingSafeEqual, verifySignature } from './webhook';
 
@@ -114,7 +115,9 @@ async function handleWebhook(req: Request, env: Env, ctx: ExecutionContext): Pro
           catch { console.error('crm_capture_failed'); }
           try {
             // Cada evento responde pela conta que o recebeu
-            const engine = new Engine(store, await sender(env, store, ev.channel === 'instagram' ? ev.accountId : null));
+            // Contas de empresas clientes: as automações "para todas as contas" da Terravo não disparam nelas
+            const marked = new Set((await getAccounts(store)).filter((a) => a.empresa && a.empresa !== 'terravo').map((a) => a.accountId));
+            const engine = new Engine(store, await sender(env, store, ev.channel === 'instagram' ? ev.accountId : null), console.log, marked);
             await engine.handle(ev);
           } catch (e) {
             console.error('erro ao processar evento', ev.eventId, String(e));
@@ -212,11 +215,23 @@ export default {
     }
     if (p === '/' && url.searchParams.has('state')) return handleOAuthCallback(url, env);
 
+    // Quem pede pela chave da API fala em nome de uma empresa (cabeçalho X-Empresa; sem ele, é a Terravo) e só vê o dela.
+    // O administrador do painel (login com senha) vê tudo.
+    let scope: Scope = ADMIN_SCOPE;
+    if (viaApiKey) {
+      try {
+        scope = scopeForEmpresa(req.headers.get('X-Empresa'), await getAccounts(store));
+      } catch (e) {
+        if (e instanceof ScopeError) return Response.json({ error: e.message }, { status: 400 });
+        throw e;
+      }
+    }
+
     if (p === '/api/instagram' && req.method === 'GET') {
-      const list = await getAccounts(store);
+      const list = visibleAccounts(scope, await getAccounts(store));
       const first = list[0];
       return Response.json({
-        connected: !!first || !!env.IG_ACCESS_TOKEN,
+        connected: !!first || (scope.all && !!env.IG_ACCESS_TOKEN),
         accounts: list.map(publicAccount),
         // Campos da primeira conta (compatibilidade com o painel antigo)
         username: first?.username ?? null,
@@ -238,15 +253,18 @@ export default {
       return Response.json({ url: buildLoginUrl(env.META_APP_ID, env.META_LOGIN_CONFIG_ID, `${url.origin}/`, state) });
     }
     if (p === '/api/instagram' && req.method === 'DELETE') {
-      // ?account=<id> desconecta só essa conta; sem o parâmetro, só vale com uma conta conectada
-      const list = await getAccounts(store);
+      // ?account=<id> desconecta só essa conta; sem o parâmetro, só vale com uma conta visível
+      const all = await getAccounts(store);
+      const visible = visibleAccounts(scope, all);
       const id = url.searchParams.get('account');
-      if (!id && list.length > 1) return Response.json({ error: 'Diga qual conta desconectar' }, { status: 400 });
-      await saveAccounts(store, id ? list.filter((a) => a.accountId !== id) : []);
+      if (id && !visible.some((a) => a.accountId === id)) return Response.json({ error: 'Conta não encontrada' }, { status: 404 });
+      if (!id && visible.length > 1) return Response.json({ error: 'Diga qual conta desconectar' }, { status: 400 });
+      const remove = new Set(id ? [id] : visible.map((a) => a.accountId));
+      await saveAccounts(store, all.filter((a) => !remove.has(a.accountId)));
       return Response.json({ ok: true });
     }
 
-    if (p.startsWith('/api/')) return handleApi(req, url, store, (accountId) => sender(env, store, accountId));
+    if (p.startsWith('/api/')) return handleApi(req, url, store, (accountId) => sender(env, store, accountId), scope);
     if (p === '/' || p === '/index.html') return html(appPage());
     return new Response('Not found', { status: 404 });
   },
