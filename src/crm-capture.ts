@@ -10,11 +10,14 @@ export interface CaptureConfig {
   CRM_CAPTURE_ACCOUNT_ID?: string;
   CRM_CAPTURE_AUTOMATION_ID?: string;
   CRM_CAPTURE_READ_KEY?: string;
+  /** Sem chave própria de leitura, vale a chave da API (só a Revenda, por ligação interna entre Workers, chama esta rota) */
+  AUTOCHAT_API_KEY?: string;
 }
+const readKey = (env: CaptureConfig) => env.CRM_CAPTURE_READ_KEY || env.AUTOCHAT_API_KEY || '';
 function config(env: CaptureConfig) {
   const account = env.CRM_CAPTURE_ACCOUNT_ID?.trim() || '';
   const automation = Number(env.CRM_CAPTURE_AUTOMATION_ID || '');
-  if (!/^\d{1,40}$/.test(account) || !Number.isSafeInteger(automation) || automation < 1 || (env.CRM_CAPTURE_READ_KEY || '').length < 32) return null;
+  if (!/^\d{1,40}$/.test(account) || !Number.isSafeInteger(automation) || automation < 1 || readKey(env).length < 32) return null;
   return {account, automation};
 }
 export function captureCandidate(ev: InboundEvent, rules: Automation[], env: CaptureConfig) {
@@ -48,7 +51,7 @@ export async function captureComment(db: D1Database, store: D1Store, env: Captur
 // Cursor monotônico para consumo idempotente futuro; nenhum ACK ou delete nesta fase.
 export async function captureApi(req: Request, db: D1Database, env: CaptureConfig) {
   const cfg = config(env);
-  if (!cfg || !hasApiKey(req, env.CRM_CAPTURE_READ_KEY)) return Response.json({error:'unauthorized'},{status:401});
+  if (!cfg || !hasApiKey(req, readKey(env))) return Response.json({error:'unauthorized'},{status:401});
   if (req.method !== 'GET') return Response.json({error:'method_not_allowed'},{status:405});
   const q = new URL(req.url).searchParams;
   if ([...q.keys()].some(k => k !== 'after')) return Response.json({error:'invalid_fields'},{status:400});

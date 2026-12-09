@@ -11,6 +11,9 @@ GRAPH_API_VERSION = "v26.0"
 # IDs públicos do app Terravo Origem na Meta (login unificado do Instagram, token de usuário do sistema)
 META_APP_ID = "1696390715455151"
 META_LOGIN_CONFIG_ID = "4673422702980010"
+# Captação de leads de revenda no CRM (só a conta @terravoorigem e a automação 4 "Comentário REVENDA"). Para desligar, apague as duas linhas.
+CRM_CAPTURE_ACCOUNT_ID = "17841477127210729"
+CRM_CAPTURE_AUTOMATION_ID = "4"
 
 [[d1_databases]]
 binding = "DB"

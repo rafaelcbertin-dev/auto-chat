@@ -20,6 +20,14 @@ describe('captura CRM piloto',()=>{
     expect(captureCandidate(ev,[{...rule,accountId:'456'}],cfg)).toBeNull();
     expect(captureCandidate(ev,[{...rule,mediaId:'m2'}],cfg)).toBeNull();
   });
+  it('sem chave própria de leitura, a chave da API do AutoChat vale (chamada interna entre Workers)',async()=>{
+    const only={CRM_CAPTURE_ACCOUNT_ID:'123',CRM_CAPTURE_AUTOMATION_ID:'4',AUTOCHAT_API_KEY:'y'.repeat(32)};
+    expect(captureCandidate(ev,[rule],only)).not.toBeNull();
+    const db={prepare:()=>({bind:()=>({all:async()=>({results:[]})})})} as unknown as D1Database;
+    expect((await captureApi(new Request('https://x/api/crm-capture'),db,only)).status).toBe(401);
+    expect((await captureApi(new Request('https://x/api/crm-capture',{headers:{Authorization:'Bearer '+'y'.repeat(32)}}),db,only)).status).toBe(200);
+    expect(captureCandidate(ev,[rule],{...only,AUTOCHAT_API_KEY:'curta'})).toBeNull();
+  });
   it('nega leitura sem chave, escrita e tentativa de trocar conta, sem acessar banco',async()=>{
     const db={} as D1Database;
     expect((await captureApi(new Request('https://x/api/crm-capture'),db,cfg)).status).toBe(401);
