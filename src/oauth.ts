@@ -137,6 +137,9 @@ export async function checkEmpresaState(secret: string, state: string | null, no
   }
 }
 
+/** Origens de retorno permitidas por padrão (painéis da Terravo e da Gestão das empresas). */
+export const RETURN_ORIGINS_PADRAO = 'https://terravo-appmax-producao.rafaelcbertin.workers.dev,https://revenda.terravoorigem.com.br,https://app.terravoorigem.com.br,https://gestao.terravoorigem.com.br';
+
 /** Endereço de retorno permitido: https e uma das origens autorizadas (RETURN_ORIGINS, separadas por vírgula). */
 export function returnAllowed(retorno: string, origins: string): boolean {
   try {

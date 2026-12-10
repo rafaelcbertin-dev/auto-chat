@@ -7,7 +7,7 @@ import { Engine } from './engine';
 import { captureApi, captureComment, captureReply, type CaptureConfig } from './crm-capture';
 import { getAccounts, mergeAccounts, mergeEmpresaAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
 import { ADMIN_SCOPE, ScopeError, scopeForEmpresa, visibleAccounts, type Scope } from './scope';
-import { buildLoginUrl, checkEmpresaState, checkState, completeConnection, EMPRESA_RE, makeEmpresaState, makeState, returnAllowed } from './oauth';
+import { buildLoginUrl, checkEmpresaState, checkState, completeConnection, EMPRESA_RE, makeEmpresaState, makeState, RETURN_ORIGINS_PADRAO, returnAllowed } from './oauth';
 import { parseWebhook, timingSafeEqual, verifySignature } from './webhook';
 
 export interface Env extends CaptureConfig {
@@ -33,7 +33,6 @@ export interface Env extends CaptureConfig {
   RETURN_ORIGINS?: string;
 }
 
-const RETURN_ORIGINS_PADRAO = 'https://terravo-appmax-producao.rafaelcbertin.workers.dev,https://revenda.terravoorigem.com.br,https://app.terravoorigem.com.br';
 const returnOrigins = (env: Env) => env.RETURN_ORIGINS || RETURN_ORIGINS_PADRAO;
 
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeAccounts, mergeEmpresaAccounts, publicAccount } from '../src/accounts';
-import { checkEmpresaState, makeEmpresaState, returnAllowed } from '../src/oauth';
+import { checkEmpresaState, makeEmpresaState, returnAllowed, RETURN_ORIGINS_PADRAO } from '../src/oauth';
 import type { InstagramConnection } from '../src/oauth';
 
 const conta = (accountId: string, extra: Partial<InstagramConnection> = {}): InstagramConnection => ({ token: 't' + accountId, accountId, username: 'u' + accountId, connectedAt: 1, ...extra });
@@ -45,4 +45,9 @@ describe('conexão do Instagram pela empresa', () => {
     expect(publicAccount(l[0])).toMatchObject({ accountId: '3', empresa: 'clinica' });
     expect(JSON.stringify(publicAccount(l[0]))).not.toContain('novo');
   });
+});
+
+it('o painel de Gestão (gestao.terravoorigem.com.br) é um retorno permitido por padrão', () => {
+  expect(returnAllowed('https://gestao.terravoorigem.com.br/revenda/admin', RETURN_ORIGINS_PADRAO)).toBe(true);
+  expect(returnAllowed('https://evil.example/revenda/admin', RETURN_ORIGINS_PADRAO)).toBe(false);
 });
