@@ -47,6 +47,30 @@ export async function captureComment(db: D1Database, store: D1Store, env: Captur
     .bind(c.account_id,c.external_id,c.event_id,c.automation_id,c.comment_id,c.media_id,c.username,now).run();
   return (r.meta.changes || 0) > 0;
 }
+const REPLY_WINDOW_MS = 7 * 24 * 3600 * 1000;
+const REPLY_MAX_TEXT = 1000;
+const REPLY_MAX_PER_LEAD = 5;
+/**
+ * Resposta no Direct de quem já comentou "Revenda" (o lead): guarda o texto para a Revenda anexar ao CRM.
+ * Só a conta configurada, só quem tem um comentário capturado nos últimos 7 dias, até 5 respostas por lead.
+ * Clique de botão e conversa de quem não é lead não entram.
+ */
+export async function captureReply(db: D1Database, env: CaptureConfig, ev: InboundEvent, now = Date.now()) {
+  const cfg = config(env);
+  if (!cfg || ev.kind !== 'message' || ev.channel !== 'instagram' || ev.accountId !== cfg.account || ev.payload || !ev.eventId || !ev.from.id) return false;
+  const text = ev.text.trim().slice(0, REPLY_MAX_TEXT);
+  if (!text) return false;
+  const lead = await db
+    .prepare("SELECT SUM(kind = 'comment') AS c, SUM(kind = 'reply') AS r FROM crm_capture_events WHERE account_id = ? AND external_id = ? AND captured_at > ?")
+    .bind(cfg.account, ev.from.id, now - REPLY_WINDOW_MS)
+    .first<{ c: number | null; r: number | null }>();
+  if (!lead?.c || (lead.r ?? 0) >= REPLY_MAX_PER_LEAD) return false;
+  const r = await db
+    .prepare("INSERT OR IGNORE INTO crm_capture_events(account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,text) VALUES(?,?,?,?,?,NULL,NULL,?,'reply',?)")
+    .bind(cfg.account, ev.from.id, ev.eventId, cfg.automation, ev.eventId, now, text)
+    .run();
+  return (r.meta.changes || 0) > 0;
+}
 // Chave própria, apenas leitura. A conta vem da configuração, não da URL.
 // Cursor monotônico para consumo idempotente futuro; nenhum ACK ou delete nesta fase.
 export async function captureApi(req: Request, db: D1Database, env: CaptureConfig) {
@@ -57,6 +81,6 @@ export async function captureApi(req: Request, db: D1Database, env: CaptureConfi
   if ([...q.keys()].some(k => k !== 'after')) return Response.json({error:'invalid_fields'},{status:400});
   const after = Number(q.get('after') || '0');
   if (!Number.isSafeInteger(after) || after < 0) return Response.json({error:'invalid_fields'},{status:400});
-  const rows = (await db.prepare('SELECT seq,account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at FROM crm_capture_events WHERE account_id=? AND seq>? ORDER BY seq LIMIT 50').bind(cfg.account,after).all()).results;
+  const rows = (await db.prepare('SELECT seq,account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,text FROM crm_capture_events WHERE account_id=? AND seq>? ORDER BY seq LIMIT 50').bind(cfg.account,after).all()).results;
   return Response.json({events:rows,next_after:rows.length ? Number(rows[rows.length-1].seq) : after},{headers:{'Cache-Control':'no-store'}});
 }
