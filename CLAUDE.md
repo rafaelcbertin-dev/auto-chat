@@ -58,6 +58,10 @@ Cada empresa cliente vê e mexe só no que é da própria conta do Instagram. Qu
 
 **Ordem de publicação:** primeiro o projeto-churrasco passa a mandar `X-Empresa` (PR da Revenda); depois publicar este Worker. Sem o cabeçalho, a Revenda de uma empresa enxergaria só o escopo da Terravo. Aplicar a migração `0005` (`npm run db:migrate`) **antes** do deploy do código novo.
 
+## Captação de revenda no CRM (09/12/2026)
+
+Comentário "Revenda" na conta @terravoorigem (automação 4) vira evento em `crm_capture_events` (kind `comment`); a Revenda lê `GET /api/crm-capture` a cada 5 minutos. A **resposta do lead no Direct** (texto livre, até 1000 caracteres, até 5 por lead, só de quem comentou nos últimos 7 dias; clique de botão não conta) entra como kind `reply` com `text` (migração `0006`, aplicar **antes** do deploy). A Revenda anexa o texto às notas do contato do CRM e preenche o telefone se vier no texto.
+
 ## Arquitetura (resumo)
 
 | Arquivo | Função |
