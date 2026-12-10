@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getAccounts, LEGACY_KEY, mergeAccounts, pickAccount, publicAccount, saveAccounts } from '../src/accounts';
 import { MetaSender } from '../src/channels/meta';
-import { buildLoginUrl, checkState, completeConnection, makeState } from '../src/oauth';
+import { buildLoginUrl, checkAdminState, checkState, completeConnection, makeAdminState, makeState } from '../src/oauth';
 
 type Call = { url: string; init?: RequestInit };
 function fakeFetch(routes: Record<string, unknown>, calls: Call[]) {
@@ -134,5 +134,19 @@ describe('envio no login unificado', () => {
   it('erro claro sem conexão', async () => {
     const s = new MetaSender({ version: 'v26.0' });
     await expect(s.send('instagram', { userId: 'u' }, { text: 'x' })).rejects.toThrow(/conexão com o Instagram/);
+  });
+});
+
+describe('estado do login pelo painel de administração, com a empresa da conta', () => {
+  it('assina a empresa e recusa adulteração, expiração e empresa inválida', async () => {
+    const st = await makeAdminState('senha', 'amplliar', 1_000_000);
+    expect(await checkAdminState('senha', st, 1_000_000 + 60_000)).toEqual({ empresa: 'amplliar' });
+    expect(await checkAdminState('senha', st.replace('amplliar', 'outra'), 1_000_000 + 60_000)).toBeNull();
+    expect(await checkAdminState('outra', st, 1_000_000 + 60_000)).toBeNull();
+    expect(await checkAdminState('senha', st, 1_000_000 + 11 * 60_000)).toBeNull();
+    expect(await checkAdminState('senha', await makeState('senha', 1_000_000), 1_000_000)).toBeNull(); // estado antigo (sem empresa)
+    expect(await checkAdminState('senha', null)).toBeNull();
+    await expect(makeAdminState('senha', 'Empresa X', 1)).rejects.toThrow();
+    expect((await checkAdminState('senha', await makeAdminState('senha', 'terravo', 5), 6))?.empresa).toBe('terravo');
   });
 });

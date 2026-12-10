@@ -1,13 +1,13 @@
 import { handleApi } from './admin/api';
 import { hasApiKey, isLoggedIn, loginResponse, logoutResponse } from './admin/auth';
-import { appPage, loginPage, messagePage, privacyPage, dataDeletionPage } from './admin/ui';
+import { appPage, loginPage, messagePage, connectEmpresaPage, privacyPage, dataDeletionPage } from './admin/ui';
 import { MetaSender } from './channels/meta';
 import { D1Store } from './db';
 import { Engine } from './engine';
 import { captureApi, captureComment, captureEmpresaComment, captureEmpresaReply, captureReply, type CaptureConfig } from './crm-capture';
 import { getAccounts, mergeAccounts, mergeEmpresaAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
 import { ADMIN_SCOPE, ScopeError, scopeForEmpresa, visibleAccounts, type Scope } from './scope';
-import { buildLoginUrl, checkEmpresaState, checkState, completeConnection, EMPRESA_RE, makeEmpresaState, makeState, RETURN_ORIGINS_PADRAO, returnAllowed } from './oauth';
+import { buildLoginUrl, checkAdminState, checkEmpresaState, completeConnection, EMPRESA_RE, makeAdminState, makeEmpresaState, RETURN_ORIGINS_PADRAO, returnAllowed } from './oauth';
 import { parseWebhook, timingSafeEqual, verifySignature } from './webhook';
 
 export interface Env extends CaptureConfig {
@@ -132,13 +132,14 @@ async function handleWebhook(req: Request, env: Env, ctx: ExecutionContext): Pro
   return new Response('EVENT_RECEIVED', { status: 200 });
 }
 
-/** Retorno do login da Meta: troca o código pelo token e salva a conexão. */
+/** Retorno do login da Meta feito pelo painel de administração: a conta fica marcada com a empresa escolhida antes do login. */
 async function handleOAuthCallback(url: URL, env: Env): Promise<Response> {
   const fail = (msg: string) => html(messagePage('Não foi possível conectar', msg, true), 400);
   if (url.searchParams.get('error')) {
     return fail(url.searchParams.get('error_description') || 'O login foi cancelado.');
   }
-  if (!env.ADMIN_PASSWORD || !(await checkState(env.ADMIN_PASSWORD, url.searchParams.get('state')))) {
+  const st = env.ADMIN_PASSWORD ? await checkAdminState(env.ADMIN_PASSWORD, url.searchParams.get('state')) : null;
+  if (!st) {
     return fail('O link de conexão expirou. Volte ao painel e clique em "Conectar Instagram" de novo.');
   }
   if (!env.META_APP_ID || !env.META_APP_SECRET) return fail('Faltam META_APP_ID ou META_APP_SECRET na configuração.');
@@ -152,7 +153,13 @@ async function handleOAuthCallback(url: URL, env: Env): Promise<Response> {
     });
     // Conectar outra conta não desconecta as que já estão ligadas
     const store = new D1Store(env.DB);
-    await saveAccounts(store, mergeAccounts(await getAccounts(store), added));
+    if (st.empresa === 'terravo') {
+      await saveAccounts(store, mergeAccounts(await getAccounts(store), added));
+    } else {
+      const { list, skipped } = mergeEmpresaAccounts(await getAccounts(store), added, st.empresa);
+      if (skipped.length === added.length) return fail('Essas contas já estão ligadas a outra empresa. Desconecte-as lá antes.');
+      await saveAccounts(store, list);
+    }
   } catch (e) {
     return fail(String(e instanceof Error ? e.message : e));
   }
@@ -213,7 +220,13 @@ export default {
       if (!env.META_APP_ID || !env.META_LOGIN_CONFIG_ID) {
         return html(messagePage('Configuração incompleta', 'Defina META_APP_ID e META_LOGIN_CONFIG_ID no wrangler.toml e publique de novo.', true), 400);
       }
-      const state = await makeState(env.ADMIN_PASSWORD!);
+      // Toda conta nasce com dono: sem a empresa escolhida, pergunta antes do login (evita conta sem marca, tratada como da Terravo).
+      const empresa = (url.searchParams.get('empresa') ?? '').trim().toLowerCase();
+      if (!EMPRESA_RE.test(empresa)) {
+        const known = [...new Set((await getAccounts(store)).map((a) => a.empresa || 'terravo'))];
+        return html(connectEmpresaPage(known));
+      }
+      const state = await makeAdminState(env.ADMIN_PASSWORD!, empresa);
       return Response.redirect(buildLoginUrl(env.META_APP_ID, env.META_LOGIN_CONFIG_ID, `${url.origin}/`, state), 302);
     }
     if (p === '/' && url.searchParams.has('state')) return handleOAuthCallback(url, env);
