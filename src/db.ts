@@ -29,6 +29,7 @@ export function rowToAutomation(r: any): Automation {
     oncePerContact: !!r.once_per_contact,
     flow: parseJSON(r.flow, { start: '', nodes: [] }),
     accountId: r.account_id || null,
+    crmCapture: !!r.crm_capture,
   };
 }
 
@@ -195,13 +196,14 @@ export class D1Store implements Store {
       a.oncePerContact ? 1 : 0,
       JSON.stringify(a.flow),
       a.accountId || null,
+      a.crmCapture ? 1 : 0,
       now(),
     ];
     if (a.id) {
       await this.db
         .prepare(
           `UPDATE automations SET name=?, enabled=?, channel=?, trigger_type=?, keywords=?, match_mode=?, media_id=?,
-           public_replies=?, once_per_contact=?, flow=?, account_id=?, updated_at=? WHERE id=?`,
+           public_replies=?, once_per_contact=?, flow=?, account_id=?, crm_capture=?, updated_at=? WHERE id=?`,
         )
         .bind(...vals, a.id)
         .run();
@@ -210,7 +212,7 @@ export class D1Store implements Store {
     const r = await this.db
       .prepare(
         `INSERT INTO automations (name, enabled, channel, trigger_type, keywords, match_mode, media_id, public_replies,
-         once_per_contact, flow, account_id, updated_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+         once_per_contact, flow, account_id, crm_capture, updated_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
       )
       .bind(...vals, now())
       .first<{ id: number }>();

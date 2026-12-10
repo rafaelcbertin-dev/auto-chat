@@ -4,7 +4,7 @@ import { appPage, loginPage, messagePage, privacyPage, dataDeletionPage } from '
 import { MetaSender } from './channels/meta';
 import { D1Store } from './db';
 import { Engine } from './engine';
-import { captureApi, captureComment, captureReply, type CaptureConfig } from './crm-capture';
+import { captureApi, captureComment, captureEmpresaComment, captureEmpresaReply, captureReply, type CaptureConfig } from './crm-capture';
 import { getAccounts, mergeAccounts, mergeEmpresaAccounts, pickAccount, publicAccount, saveAccounts } from './accounts';
 import { ADMIN_SCOPE, ScopeError, scopeForEmpresa, visibleAccounts, type Scope } from './scope';
 import { buildLoginUrl, checkEmpresaState, checkState, completeConnection, EMPRESA_RE, makeEmpresaState, makeState, RETURN_ORIGINS_PADRAO, returnAllowed } from './oauth';
@@ -114,6 +114,8 @@ async function handleWebhook(req: Request, env: Env, ctx: ExecutionContext): Pro
           catch { console.error('crm_capture_failed'); }
           try { await captureReply(env.DB, env, ev); }
           catch { console.error('crm_capture_reply_failed'); }
+          try { await captureEmpresaComment(env.DB, store, ev); await captureEmpresaReply(env.DB, store, ev); }
+          catch { console.error('crm_capture_empresa_failed'); }
           try {
             // Cada evento responde pela conta que o recebeu
             // Contas de empresas clientes: as automações "para todas as contas" da Terravo não disparam nelas

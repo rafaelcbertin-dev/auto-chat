@@ -64,6 +64,8 @@ export interface Automation {
   flow: Flow;
   /** Conta do Instagram (ID da conta profissional) em que a automação vale; null/ausente = todas */
   accountId?: string | null;
+  /** Comentários que disparam esta automação viram lead no CRM da empresa dona da conta */
+  crmCapture?: boolean;
 }
 
 export interface Contact {

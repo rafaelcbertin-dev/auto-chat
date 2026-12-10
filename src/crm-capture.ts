@@ -74,13 +74,57 @@ export async function captureReply(db: D1Database, env: CaptureConfig, ev: Inbou
 // Chave própria, apenas leitura. A conta vem da configuração, não da URL.
 // Cursor monotônico para consumo idempotente futuro; nenhum ACK ou delete nesta fase.
 export async function captureApi(req: Request, db: D1Database, env: CaptureConfig) {
+  const empresa = (req.headers.get('x-empresa') || '').trim();
   const cfg = config(env);
-  if (!cfg || !hasApiKey(req, readKey(env))) return Response.json({error:'unauthorized'},{status:401});
+  if (readKey(env).length < 32 || !hasApiKey(req, readKey(env)) || (!empresa && !cfg)) return Response.json({error:'unauthorized'},{status:401});
   if (req.method !== 'GET') return Response.json({error:'method_not_allowed'},{status:405});
   const q = new URL(req.url).searchParams;
   if ([...q.keys()].some(k => k !== 'after')) return Response.json({error:'invalid_fields'},{status:400});
   const after = Number(q.get('after') || '0');
   if (!Number.isSafeInteger(after) || after < 0) return Response.json({error:'invalid_fields'},{status:400});
-  const rows = (await db.prepare('SELECT seq,account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,text FROM crm_capture_events WHERE account_id=? AND seq>? ORDER BY seq LIMIT 50').bind(cfg.account,after).all()).results;
+  // Com x-empresa (uma empresa cliente): só os eventos dela. Sem o cabeçalho: o piloto da Terravo (conta e automação do ambiente).
+  const rows = (empresa
+    ? await db.prepare('SELECT seq,account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,text FROM crm_capture_events WHERE empresa=? AND seq>? ORDER BY seq LIMIT 50').bind(empresa,after).all()
+    : await db.prepare('SELECT seq,account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,text FROM crm_capture_events WHERE account_id=? AND empresa IS NULL AND seq>? ORDER BY seq LIMIT 50').bind(cfg!.account,after).all()).results;
   return Response.json({events:rows,next_after:rows.length ? Number(rows[rows.length-1].seq) : after},{headers:{'Cache-Control':'no-store'}});
+}
+
+// ---- Empresas clientes: a automação marcada "enviar ao CRM" (crmCapture) captura o comentário e a resposta do lead ----
+async function contaDeEmpresa(store: D1Store, accountId: string) {
+  const empresa = (await getAccounts(store)).find((a) => a.accountId === accountId)?.empresa;
+  return empresa && empresa !== 'terravo' ? empresa : null;
+}
+export async function captureEmpresaComment(db: D1Database, store: D1Store, ev: InboundEvent, now = Date.now()) {
+  if (ev.kind !== 'comment' || ev.channel !== 'instagram' || !ev.accountId || !ev.eventId || !ev.commentId || !ev.from.id) return false;
+  const empresa = await contaDeEmpresa(store, ev.accountId);
+  if (!empresa) return false;
+  // Mesma escolha do motor: maior pontuação; empate fica com a primeira regra.
+  let best: Automation | undefined;
+  let score = 0;
+  for (const a of forAccount(await store.listAutomations('instagram', 'comment'), ev.accountId, new Set([ev.accountId]))) {
+    if (!a.enabled || a.channel !== 'instagram' || a.trigger !== 'comment' || (a.mediaId && a.mediaId !== ev.mediaId)) continue;
+    const s = matchScore(a, ev.text);
+    if (s > score) { best = a; score = s; }
+  }
+  if (!best?.crmCapture) return false;
+  const r = await db.prepare("INSERT OR IGNORE INTO crm_capture_events(account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,empresa) VALUES(?,?,?,?,?,?,?,?,'comment',?)")
+    .bind(ev.accountId, ev.from.id, ev.eventId, best.id, ev.commentId, ev.mediaId || null, ev.from.username?.slice(0, 120) || null, now, empresa).run();
+  return (r.meta.changes || 0) > 0;
+}
+export async function captureEmpresaReply(db: D1Database, store: D1Store, ev: InboundEvent, now = Date.now()) {
+  if (ev.kind !== 'message' || ev.channel !== 'instagram' || !ev.accountId || ev.payload || !ev.eventId || !ev.from.id) return false;
+  const text = ev.text.trim().slice(0, REPLY_MAX_TEXT);
+  if (!text) return false;
+  const empresa = await contaDeEmpresa(store, ev.accountId);
+  if (!empresa) return false;
+  const lead = await db
+    .prepare("SELECT SUM(kind = 'comment') AS c, SUM(kind = 'reply') AS r, MAX(CASE WHEN kind = 'comment' THEN automation_id END) AS a FROM crm_capture_events WHERE empresa = ? AND account_id = ? AND external_id = ? AND captured_at > ?")
+    .bind(empresa, ev.accountId, ev.from.id, now - REPLY_WINDOW_MS)
+    .first<{ c: number | null; r: number | null; a: number | null }>();
+  if (!lead?.c || (lead.r ?? 0) >= REPLY_MAX_PER_LEAD) return false;
+  const r = await db
+    .prepare("INSERT OR IGNORE INTO crm_capture_events(account_id,external_id,event_id,automation_id,comment_id,media_id,username,captured_at,kind,text,empresa) VALUES(?,?,?,?,?,NULL,NULL,?,'reply',?,?)")
+    .bind(ev.accountId, ev.from.id, ev.eventId, lead.a ?? 0, ev.eventId, now, text, empresa)
+    .run();
+  return (r.meta.changes || 0) > 0;
 }

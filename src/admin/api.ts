@@ -69,6 +69,7 @@ export function validateAutomation(raw: any): Omit<Automation, 'id'> {
   const matchMode = ['contains', 'exact', 'any'].includes(raw.matchMode) ? raw.matchMode : 'contains';
   const keywords = strList(raw.keywords);
   if (matchMode !== 'any' && !keywords.length) throw new ValidationError('Informe ao menos uma palavra-chave (ou use "qualquer mensagem")');
+  const accountId = validateAccountId(channel === 'instagram' ? raw.accountId : null);
   return {
     name,
     enabled: raw.enabled !== false,
@@ -80,7 +81,8 @@ export function validateAutomation(raw: any): Omit<Automation, 'id'> {
     publicReplies: trigger === 'comment' ? strList(raw.publicReplies) : [],
     oncePerContact: !!raw.oncePerContact,
     flow: validateFlow(raw.flow),
-    accountId: validateAccountId(channel === 'instagram' ? raw.accountId : null),
+    accountId,
+    crmCapture: !!raw.crmCapture && trigger === 'comment' && channel === 'instagram' && !!accountId,
   };
 }
 

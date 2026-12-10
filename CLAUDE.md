@@ -76,3 +76,8 @@ Comentário "Revenda" na conta @terravoorigem (automação 4) vira evento em `cr
 | `src/admin/*` | API, login (cookie HMAC) e o painel (HTML e JS puros) |
 
 Graph API `v26.0` (variável `GRAPH_API_VERSION`). Apps novos da Meta **não** têm mais o "Instagram API with Instagram Login" (`graph.instagram.com`), só o login unificado.
+
+## Leads de empresas clientes no CRM (10/12/2026)
+- A automação pode ser marcada `crmCapture` ("Enviar ao CRM"; só gatilho de comentário e conta definida). Se a conta é de uma empresa (≠ Terravo), o comentário que dispara essa automação vira evento em `crm_capture_events` com `empresa`; a resposta do lead no Direct (até 5, em 7 dias) também (`captureEmpresaComment` / `captureEmpresaReply`).
+- `GET /api/crm-capture?after=` com o cabeçalho `x-empresa: <id>` devolve só os eventos dessa empresa (chave da API). Sem o cabeçalho: o piloto da Terravo, como antes (`empresa IS NULL`).
+- Migração 0007 (colunas `crm_capture` e `empresa`): aplicar no D1 de produção ANTES de publicar.
