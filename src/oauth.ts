@@ -35,6 +35,20 @@ export async function makeState(secret: string, now = Date.now()): Promise<strin
   return `${now}.${await hmacHex(secret, `oauth-state:${now}`)}`;
 }
 
+/** Estado do login feito pelo painel de administração: leva a empresa dona da conta (ou "terravo"), assinada. */
+export async function makeAdminState(secret: string, empresa: string, now = Date.now()): Promise<string> {
+  if (empresa !== 'terravo' && !EMPRESA_RE.test(empresa)) throw new Error('Empresa inválida');
+  return `adm.${now}.${empresa}.${await hmacHex(secret, `oauth-admin:${now}:${empresa}`)}`;
+}
+
+export async function checkAdminState(secret: string, state: string | null, now = Date.now()): Promise<{ empresa: string } | null> {
+  const m = /^adm\.(\d+)\.([a-z][a-z0-9]{1,19})\.([0-9a-f]+)$/.exec(state ?? '');
+  if (!m) return null;
+  const ts = Number(m[1]);
+  if (!Number.isFinite(ts) || now - ts > STATE_TTL_MS || ts > now + 60_000) return null;
+  return timingSafeEqual(state!, await makeAdminState(secret, m[2], ts)) ? { empresa: m[2] } : null;
+}
+
 export async function checkState(secret: string, state: string | null, now = Date.now()): Promise<boolean> {
   if (!state) return false;
   const ts = Number(state.split('.')[0]);

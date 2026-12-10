@@ -45,6 +45,18 @@ export function messagePage(title: string, message: string, isError = false): st
   );
 }
 
+/** Antes do login da Meta: de qual empresa é a conta? ("terravo" para as contas da própria Terravo) */
+export function connectEmpresaPage(known: string[]): string {
+  const opts = known.map((k) => `<option value="${escHtml(k)}">`).join('');
+  return simplePage(
+    'Conectar Instagram',
+    `<h2 style="margin-top:0">Conectar Instagram</h2>
+<p>De qual empresa é a conta que você vai conectar? Use <b>terravo</b> para as contas da Terravo; para uma empresa cliente, o id dela (ex.: <b>amplliar</b>).</p>
+<form method="get" action="/connect/instagram"><p><input name="empresa" list="empresas" required pattern="[a-z][a-z0-9]{1,19}" maxlength="20" placeholder="terravo" value="terravo" style="padding:.5em;width:14em"><datalist id="empresas">${opts}</datalist> <button type="submit">Continuar com o Facebook</button></p></form>
+<p><a href="/">← Voltar ao painel</a></p>`,
+  );
+}
+
 export function privacyPage(origin: string): string {
   return simplePage(
     'Política de Privacidade',
