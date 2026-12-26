@@ -33,3 +33,9 @@ migrations_dir = "migrations"
 # Logs no painel da Cloudflare (Workers › autochat › Observability)
 [observability]
 enabled = true
+
+# Implantar primeiro o binding nomeado no Gestão. Sem rota HTTP pública.
+[[services]]
+binding = "RECEITAS_TERRAVO"
+service = "terravo-appmax-producao"
+entrypoint = "ReceitasTerravo"

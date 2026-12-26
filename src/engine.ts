@@ -102,6 +102,7 @@ export class Engine {
     private log: (...args: unknown[]) => void = console.log,
     /** Contas do Instagram que são de empresas clientes (não da Terravo) */
     private marked: ReadonlySet<string> = NONE,
+    private receitas?: Pick<Fetcher, 'fetch'>,
   ) {}
 
   async handle(ev: InboundEvent): Promise<void> {
@@ -152,6 +153,24 @@ export class Engine {
     await this.store.touchInbound(contact.id);
     await this.store.logMessage(contact.id, 'in', ev.text, ev.payload ? { payload: ev.payload } : undefined);
     const to: Recipient = { userId: ev.from.id };
+
+    // O mesmo claimEvent protege o envio e o clique. Nada de texto livre ou contato sai deste Worker.
+    if (this.receitas && ev.channel === 'instagram' && ev.accountId === '17841477127210729' && !this.marked.has(ev.accountId)) {
+      const escolha = ev.payload?.match(/^receita\|([a-zA-Z0-9_-]{1,60})$/)?.[1];
+      if (escolha || (!ev.payload && /^(receita|quero a receita|manda a receita|receita do churrasco)[!?.]*$/.test(normalize(ev.text)))) {
+        try {
+          const r = await this.receitas.fetch('https://receitas.internal/', {
+            method: 'POST', headers: {'content-type':'application/json'},
+            body: JSON.stringify({conta:ev.accountId, story:escolha ? undefined : ev.storyId, escolha}),
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!r.ok) throw new Error('receitas indisponíveis');
+          const msg = await r.json<OutMessage | null>();
+          if (msg?.text) await this.sendMessage(contact, to, msg);
+        } catch { this.log('receitas_indisponiveis'); }
+        return;
+      }
+    }
 
     // 1) Clique em botão
     const click = parseButtonPayload(ev.payload);

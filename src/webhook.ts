@@ -36,6 +36,7 @@ function parseInstagram(body: any): InboundEvent[] {
           eventId: `ig:${m.message.mid}`,
           text,
           payload,
+          ...(m.message.reply_to?.story?.id ? {storyId: String(m.message.reply_to.story.id)} : {}),
           from: { id: senderId },
           accountId,
         });

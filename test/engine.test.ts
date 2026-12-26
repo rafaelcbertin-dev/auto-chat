@@ -423,3 +423,25 @@ describe('botões de link', () => {
     expect(() => validateAutomation({ name: 'x', keywords: ['a'], flow: { nodes: [{ id: 'a', type: 'message', text: 'oi', buttons: [{ title: 'b', url: 'site.com' }] }] } })).toThrow(/https/);
   });
 });
+
+it('receitas: Story, reentrega, menu, escolha, pausa e isolamento da conta', async () => {
+  const store = new MemStore(), sender = new FakeSender(), calls: unknown[] = [];
+  const conta = '17841477127210729';
+  const binding = {fetch: async (_url: unknown, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json(calls.length === 4 ? null : {text:'receita'});
+  }} as unknown as Fetcher;
+  const e = new Engine(store, sender, () => {}, new Set(), binding);
+  const [story] = parseWebhook({object:'instagram', entry:[{id:conta, messaging:[{
+    sender:{id:'88'},message:{mid:'m1',text:'Receita!',reply_to:{story:{id:'99'}}}
+  }]}]});
+  await e.handle(story);
+  await e.handle(story);
+  await e.handle({...ig('manda a receita'),accountId:conta});
+  await e.handle({...ig('Receita 1','receita|abc'),accountId:conta});
+  await e.handle({...ig('receita'),accountId:conta});
+  await e.handle({...ig('receita'),accountId:'outra'});
+  await e.handle({...ig('não quero receita'),accountId:conta});
+  expect(calls).toEqual([{conta,story:'99'},{conta},{conta,escolha:'abc'},{conta}]);
+  expect(sender.sent).toHaveLength(3);
+});
