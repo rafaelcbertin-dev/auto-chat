@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { D1Store } from '../src/db';
+import { Engine } from '../src/engine';
 import { ADMIN_SCOPE, scopeForEmpresa } from '../src/scope';
 import type { InstagramConnection } from '../src/oauth';
 import type { Automation } from '../src/types';
@@ -27,6 +28,15 @@ describe('contatos por conta (migração 0005)', () => {
     const again = await store.upsertContact('instagram', 'pessoa', { accountId: '2' });
     expect(again.id).toBe(a.id);
     expect(again.isNew).toBe(false);
+  });
+
+  it('primeira mensagem com perfil da Meta: o contato fica na conta que recebeu, sem cópia sem conta', async () => {
+    const { db, sqlite } = fakeD1();
+    const store = new D1Store(db);
+    const sender = { send: async () => {}, replyToComment: async () => {}, fetchInstagramProfile: async () => ({ username: 'fulano' }) };
+    await new Engine(store, sender, () => {}, new Set(['2'])).handle({ kind: 'message', channel: 'instagram', eventId: 'e1', text: 'oi', from: { id: 'pessoa' }, accountId: '2' });
+    expect(sqlite.prepare('SELECT account_id, username FROM contacts').all().map((r: any) => ({ ...r }))).toEqual([{ account_id: '2', username: 'fulano' }]);
+    expect(await store.listContacts({ scope: scopeForEmpresa(null, contas) })).toEqual([]);
   });
 
   it('contato do WhatsApp (sem conta) continua único por número', async () => {

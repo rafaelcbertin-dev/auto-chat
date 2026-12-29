@@ -95,6 +95,7 @@ export interface CommentEvent {
 }
 
 export interface MessageEvent {
+  storyId?: string;
   kind: 'message';
   channel: Channel;
   eventId: string;

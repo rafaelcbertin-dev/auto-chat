@@ -11,6 +11,7 @@ import { buildLoginUrl, checkAdminState, checkEmpresaState, completeConnection, 
 import { parseWebhook, timingSafeEqual, verifySignature } from './webhook';
 
 export interface Env extends CaptureConfig {
+  RECEITAS_TERRAVO?: Fetcher;
   DB: D1Database;
   GRAPH_API_VERSION?: string;
   /** ID do app na Meta (público) */
@@ -120,7 +121,7 @@ async function handleWebhook(req: Request, env: Env, ctx: ExecutionContext): Pro
             // Cada evento responde pela conta que o recebeu
             // Contas de empresas clientes: as automações "para todas as contas" da Terravo não disparam nelas
             const marked = new Set((await getAccounts(store)).filter((a) => a.empresa && a.empresa !== 'terravo').map((a) => a.accountId));
-            const engine = new Engine(store, await sender(env, store, ev.channel === 'instagram' ? ev.accountId : null), console.log, marked);
+            const engine = new Engine(store, await sender(env, store, ev.channel === 'instagram' ? ev.accountId : null), console.log, marked, env.RECEITAS_TERRAVO);
             await engine.handle(ev);
           } catch (e) {
             console.error('erro ao processar evento', ev.eventId, String(e));
