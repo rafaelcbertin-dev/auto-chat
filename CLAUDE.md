@@ -34,7 +34,9 @@ Os logs do Worker estão ligados (`[observability]`): cada webhook recebido apar
 - Comentário com palavra-chave → resposta pública + DM com botão que **abre link direto** (`web_url`). A automação 1, "Comentário → link", usa a palavra `Meet` e abre `https://app.terravoorigem.com.br/churrasco`, além de aplicar a tag `recebeu-link`.
 - Contatos, tags, histórico e exportação CSV no painel.
 
-**Bloqueado pela Meta:** nenhum aviso de **DM nem de clique em botão de resposta (postback)** chega ao webhook. Só os de **comentário** chegam. A chave "Permitir acesso às mensagens" do Instagram está ligada. Conclusão: a Meta só entrega avisos de mensagem de quem não tem função no app depois do **acesso avançado** (análise do app) a `instagram_manage_messages`. Enquanto isso não acontece, ficam sem funcionar: DM com palavra-chave, perguntas (capturar e-mail etc.) e botões que levam a outro passo. Por isso, use botões com **link** nos fluxos de comentário.
+**Atualização de 29/12/2026:** os avisos de **DM e de clique em botão já chegam** ao webhook na conta @terravoorigem (conferido no D1 de produção) e a resposta por Direct depois de um clique já foi enviada. Não está confirmado se isso vale para quem não tem função no app (acesso avançado). O parágrafo abaixo é histórico.
+
+**Bloqueado pela Meta (histórico, 18/11/2026):** nenhum aviso de **DM nem de clique em botão de resposta (postback)** chega ao webhook. Só os de **comentário** chegam. A chave "Permitir acesso às mensagens" do Instagram está ligada. Conclusão: a Meta só entrega avisos de mensagem de quem não tem função no app depois do **acesso avançado** (análise do app) a `instagram_manage_messages`. Enquanto isso não acontece, ficam sem funcionar: DM com palavra-chave, perguntas (capturar e-mail etc.) e botões que levam a outro passo. Por isso, use botões com **link** nos fluxos de comentário.
 
 ## Próximos passos possíveis (o dono escolhe)
 
@@ -81,3 +83,9 @@ Graph API `v26.0` (variável `GRAPH_API_VERSION`). Apps novos da Meta **não** t
 - A automação pode ser marcada `crmCapture` ("Enviar ao CRM"; só gatilho de comentário e conta definida). Se a conta é de uma empresa (≠ Terravo), o comentário que dispara essa automação vira evento em `crm_capture_events` com `empresa`; a resposta do lead no Direct (até 5, em 7 dias) também (`captureEmpresaComment` / `captureEmpresaReply`).
 - `GET /api/crm-capture?after=` com o cabeçalho `x-empresa: <id>` devolve só os eventos dessa empresa (chave da API). Sem o cabeçalho: o piloto da Terravo, como antes (`empresa IS NULL`).
 - Migração 0007 (colunas `crm_capture` e `empresa`): aplicar no D1 de produção ANTES de publicar.
+
+## Receitas pelo Direct (29/12/2026)
+- "RECEITA" (e variações exatas) no Direct da @terravoorigem consulta o Gestão pelo Service Binding `RECEITAS_TERRAVO` (entrada `ReceitasTerravo` do Worker `terravo-appmax-producao`), **antes** das automações por palavra-chave. Só vão a conta, o ID do Story e a escolha: nunca o texto nem o identificador do cliente.
+- Sem receita elegível, ou com o Gestão fora do ar, a pessoa recebe `SEM_RECEITA` (`src/engine.ts`). O Gestão devolve `null` também com a regra desligada ou em pausa de emergência: nesses casos a resposta amigável também sai.
+- Receita elegível: Story do Instagram nativo publicado pelo Gestão, com `RECEITA` no CTA e regra RECEITA ativa sem `automation_id`.
+- **Merge na `main` publica em produção** (Workers Builds). O Worker do Gestão precisa já ter a entrada `ReceitasTerravo`.

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { validateAutomation } from '../src/admin/api';
 import { MetaSender } from '../src/channels/meta';
-import { buttonPayload, Engine, matchScore } from '../src/engine';
+import { buttonPayload, Engine, matchScore, SEM_RECEITA } from '../src/engine';
 import type { Automation, Channel, Contact, OutMessage, Recipient, Sender, SessionState, Store, TriggerType } from '../src/types';
 import { hmacHex, parseWebhook, verifySignature } from '../src/webhook';
 
@@ -424,24 +424,75 @@ describe('botões de link', () => {
   });
 });
 
-it('receitas: Story, reentrega, menu, escolha, pausa e isolamento da conta', async () => {
-  const store = new MemStore(), sender = new FakeSender(), calls: unknown[] = [];
+describe('receitas pelo Direct', () => {
   const conta = '17841477127210729';
-  const binding = {fetch: async (_url: unknown, init: RequestInit) => {
-    calls.push(JSON.parse(String(init.body)));
-    return Response.json(calls.length === 4 ? null : {text:'receita'});
-  }} as unknown as Fetcher;
-  const e = new Engine(store, sender, () => {}, new Set(), binding);
-  const [story] = parseWebhook({object:'instagram', entry:[{id:conta, messaging:[{
-    sender:{id:'88'},message:{mid:'m1',text:'Receita!',reply_to:{story:{id:'99'}}}
-  }]}]});
-  await e.handle(story);
-  await e.handle(story);
-  await e.handle({...ig('manda a receita'),accountId:conta});
-  await e.handle({...ig('Receita 1','receita|abc'),accountId:conta});
-  await e.handle({...ig('receita'),accountId:conta});
-  await e.handle({...ig('receita'),accountId:'outra'});
-  await e.handle({...ig('não quero receita'),accountId:conta});
-  expect(calls).toEqual([{conta,story:'99'},{conta},{conta,escolha:'abc'},{conta}]);
-  expect(sender.sent).toHaveLength(3);
+  type Pedido = { conta: string; story?: string; escolha?: string };
+  const montar = (responder: (p: Pedido) => Response | Promise<Response>, marked = new Set<string>()) => {
+    const store = new MemStore(), sender = new FakeSender(), calls: Pedido[] = [];
+    const binding = { fetch: async (_url: unknown, init: RequestInit) => {
+      const p = JSON.parse(String(init.body)) as Pedido;
+      calls.push(p);
+      return responder(p);
+    } } as unknown as Fetcher;
+    return { store, sender, calls, e: new Engine(store, sender, () => {}, marked, binding) };
+  };
+
+  it('Story, reentrega, menu, escolha e isolamento da conta', async () => {
+    const { e, calls, sender } = montar(() => Response.json({ text: 'receita' }));
+    const [story] = parseWebhook({ object: 'instagram', entry: [{ id: conta, messaging: [{
+      sender: { id: '88' }, message: { mid: 'm1', text: 'Receita!', reply_to: { story: { id: '99' } } },
+    }] }] });
+    await e.handle(story);
+    await e.handle(story);
+    await e.handle({ ...ig('manda a receita'), accountId: conta });
+    await e.handle({ ...ig('Receita 1', 'receita|abc'), accountId: conta });
+    await e.handle({ ...ig('receita'), accountId: 'outra' });
+    await e.handle({ ...ig('não quero receita'), accountId: conta });
+    expect(calls).toEqual([{ conta, story: '99' }, { conta }, { conta, escolha: 'abc' }]);
+    expect(sender.sent).toHaveLength(3);
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ['sem receita (null)', () => Response.json(null)],
+    ['texto vazio', () => Response.json({ text: '' })],
+    ['erro do Gestão', () => new Response('x', { status: 500 })],
+    ['resposta que não é JSON', () => new Response('<html>')],
+    ['serviço fora do ar', () => Promise.reject(new Error('timeout'))],
+  ])('%s: uma resposta amigável, sem repetir na reentrega', async (_nome, responder) => {
+    const { e, store, sender } = montar(responder);
+    const ev = { ...ig('RECEITA'), accountId: conta };
+    await e.handle(ev);
+    await e.handle(ev);
+    expect(sender.sent.map((s) => s.msg)).toEqual([{ text: SEM_RECEITA }]);
+    expect(store.log.filter((l) => l.dir === 'out')).toHaveLength(1);
+  });
+
+  it('escolha de receita que saiu do ar também recebe a resposta amigável', async () => {
+    const { e, sender } = montar(() => Response.json(null));
+    await e.handle({ ...ig('Receita 1', 'receita|abc'), accountId: conta });
+    expect(sender.sent.map((s) => s.msg.text)).toEqual([SEM_RECEITA]);
+  });
+
+  it('falha no envio ou no registro não gera segunda mensagem', async () => {
+    const a = montar(() => Response.json({ text: 'receita' }));
+    let tentativas = 0;
+    a.sender.send = async () => { tentativas++; throw new Error('recusado'); };
+    await a.e.handle({ ...ig('receita'), accountId: conta });
+    expect(tentativas).toBe(1);
+
+    const b = montar(() => Response.json({ text: 'receita' }));
+    const log = b.store.logMessage.bind(b.store);
+    b.store.logMessage = async (id, dir, text) => { if (dir !== 'in') throw new Error('banco'); return log(id, dir, text); };
+    await b.e.handle({ ...ig('receita'), accountId: conta }).catch(() => {});
+    expect(b.sender.sent.map((s) => s.msg.text)).toEqual(['receita']);
+  });
+
+  it('conta de empresa cliente nunca consulta nem recebe a resposta da Terravo', async () => {
+    const outra = montar(() => Response.json(null));
+    await outra.e.handle({ ...ig('receita'), accountId: '17841437155472639' });
+    const marcada = montar(() => Response.json(null), new Set([conta]));
+    await marcada.e.handle({ ...ig('receita'), accountId: conta });
+    expect([...outra.calls, ...marcada.calls]).toEqual([]);
+    expect([...outra.sender.sent, ...marcada.sender.sent]).toEqual([]);
+  });
 });

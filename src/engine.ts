@@ -13,6 +13,8 @@ import type {
 } from './types';
 
 const MAX_STEPS = 25;
+/** Resposta a quem pede receita e não há nenhuma pronta (ou o Gestão não respondeu): ninguém fica sem retorno. */
+export const SEM_RECEITA = 'Opa! No momento não tenho uma receita disponível pra te mandar por aqui. Fica de olho nos nossos Stories: as próximas saem por lá. 🔥';
 const PAYLOAD_PREFIX = 'ac';
 
 export function buttonPayload(automationId: number, nodeId: string, index: number): string {
@@ -118,7 +120,8 @@ export class Engine {
     if (contact.isNew && ev.channel === 'instagram' && !contact.username && this.sender.fetchInstagramProfile) {
       const profile = await this.sender.fetchInstagramProfile(ev.from.id).catch(() => null);
       if (profile) {
-        contact = await this.store.upsertContact(ev.channel, ev.from.id, profile);
+        // Com a conta: sem ela nascia um segundo contato "sem conta", que só a Terravo vê, com a conversa da empresa
+        contact = await this.store.upsertContact(ev.channel, ev.from.id, { ...profile, accountId: ev.accountId });
       }
     }
 
@@ -158,6 +161,7 @@ export class Engine {
     if (this.receitas && ev.channel === 'instagram' && ev.accountId === '17841477127210729' && !this.marked.has(ev.accountId)) {
       const escolha = ev.payload?.match(/^receita\|([a-zA-Z0-9_-]{1,60})$/)?.[1];
       if (escolha || (!ev.payload && /^(receita|quero a receita|manda a receita|receita do churrasco)[!?.]*$/.test(normalize(ev.text)))) {
+        let msg: OutMessage | null = null;
         try {
           const r = await this.receitas.fetch('https://receitas.internal/', {
             method: 'POST', headers: {'content-type':'application/json'},
@@ -165,9 +169,11 @@ export class Engine {
             signal: AbortSignal.timeout(5000),
           });
           if (!r.ok) throw new Error('receitas indisponíveis');
-          const msg = await r.json<OutMessage | null>();
-          if (msg?.text) await this.sendMessage(contact, to, msg);
+          msg = await r.json<OutMessage | null>();
+          if (!msg?.text) this.log('receitas_vazio');
         } catch { this.log('receitas_indisponiveis'); }
+        // Um envio só, fora do try: falha ao enviar ou registrar não vira segunda mensagem
+        await this.sendMessage(contact, to, msg?.text ? msg : { text: SEM_RECEITA });
         return;
       }
     }
